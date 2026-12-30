@@ -31,7 +31,7 @@ jobs:
           """
           files["build.gradle"] = """
           plugins {
-              id 'net.fabricmc.fabric-loom-remap' version '1.14'
+              id 'fabric-loom' version '1.14-SNAPSHOT'
               id 'java'
           }
           version = '1.0.0'
