@@ -15,7 +15,7 @@ jobs:
           import os
           os.makedirs('src/main/java/com/brat/visuals', exist_ok=True)
           os.makedirs('src/main/resources', exist_ok=True)
-          open('settings.gradle','w').write("pluginManagement{repositories{maven{url 'https://maven.fabricmc.net/'} gradlePluginPortal()}}\n")
+          open('settings.gradle','w').write("pluginManagement{repositories{maven{url 'https://maven.fabricmc.net/'};gradlePluginPortal();mavenCentral()}}\n")
           open('build.gradle','w').write('''
           plugins { id 'fabric-loom' version '1.13-SNAPSHOT' }
           repositories { maven { url 'https://maven.fabricmc.net/' } }
