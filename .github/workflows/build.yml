@@ -14,7 +14,7 @@ jobs:
           gradle-version: '9.2.1'
       - name: Create files
         run: |
-          python3 << 'PY'
+          sed -E 's/^[[:space:]]+(import os|os\.makedirs|open\(|print\()/\1/' << 'PY' | python3
           import os
           os.makedirs('src/main/java/com/bratvisuals', exist_ok=True)
           os.makedirs('src/main/resources', exist_ok=True)
