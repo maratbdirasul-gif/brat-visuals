@@ -43,7 +43,6 @@ jobs:
           import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
           import net.fabricmc.loader.api.FabricLoader;
           import net.minecraft.client.CloudStatus;
-          import net.minecraft.client.GraphicsStatus;
           import net.minecraft.client.Minecraft;
           import net.minecraft.client.gui.GuiGraphics;
           import net.minecraft.client.gui.screens.Screen;
@@ -115,12 +114,12 @@ jobs:
                       if(F.NOFIRE.on) p.setRemainingFireTicks(0);
                       if(F.NOHURT.on) p.hurtTime=0;
                       if(F.NOWEATHER.on){client.level.setRainLevel(0);client.level.setThunderLevel(0);}
-                      if(F.CUSTOMTIME.on) client.level.setDayTime(6000);
+                      if(F.CUSTOMTIME.on) client.level.getLevelData().setDayTime(6000);
                       client.options.gamma().set(F.FULLBRIGHT.on?10.0:1.0);
                       if(F.OPTIMIZATION.on){
                           client.options.particles().set(ParticleStatus.MINIMAL);
                           client.options.cloudStatus().set(CloudStatus.OFF);
-                          client.options.graphicsMode().set(GraphicsStatus.FAST);
+                          client.options.renderDistance().set(6);
                           client.options.renderDistance().set(6);
                           client.options.framerateLimit().set(120);
                           client.options.enableVsync().set(false);
@@ -188,7 +187,7 @@ jobs:
                       }
                       super.render(g,mx,my,d);
                   }
-                  public boolean mouseClicked(MouseButtonEvent e,int unused){
+                  public boolean mouseClicked(MouseButtonEvent e,boolean unused){
                       int w=300,h=230,x=(width-w)/2,y=(height-h)/2; double mx=e.x(),my=e.y();
                       Cat[] cats=Cat.values();
                       for(int i=0;i<cats.length;i++){int tx=x+10+i*95;if(mx>=tx&&mx<tx+88&&my>=y+36&&my<y+54){cat=cats[i];scroll=0;return true;}}
