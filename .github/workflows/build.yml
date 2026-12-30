@@ -1,0 +1,278 @@
+name: Build Brat Visuals
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.2.1
+      - name: Generate mod project
+        run: |
+          python3 - <<'PY'
+          import os
+          files = {}
+          files["settings.gradle"] = """
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'brat-visuals'
+          """
+          files["build.gradle"] = """
+          plugins {
+              id 'net.fabricmc.fabric-loom-remap' version '1.14'
+              id 'java'
+          }
+          version = '1.0.0'
+          group = 'com.brat'
+          base { archivesName = 'brat-visuals' }
+          repositories { maven { url = 'https://maven.fabricmc.net/' } }
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.21.11'
+              mappings loom.officialMojangMappings()
+              modImplementation 'net.fabricmc:fabric-loader:0.18.4'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.1+1.21.11'
+          }
+          java {
+              toolchain.languageVersion = JavaLanguageVersion.of(21)
+              withSourcesJar()
+          }
+          tasks.withType(JavaCompile).configureEach {
+              it.options.encoding = 'UTF-8'
+              it.options.release = 21
+          }
+          """
+          files["src/main/resources/fabric.mod.json"] = """
+          {
+            "schemaVersion": 1,
+            "id": "bratvisuals",
+            "version": "1.0.0",
+            "name": "Brat Visuals",
+            "description": "ReallyVisuals style GUI and HUD",
+            "authors": ["Brat"],
+            "environment": "client",
+            "entrypoints": {
+              "client": ["com.brat.BratVisualsClient"]
+            },
+            "depends": {
+              "fabricloader": ">=0.18.0",
+              "minecraft": "~1.21.11",
+              "java": ">=21",
+              "fabric-api": "*"
+            }
+          }
+          """
+          files["src/main/java/com/brat/BratVisualsClient.java"] = r'''
+          package com.brat;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+          import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.Identifier;
+          import net.minecraft.world.effect.MobEffectInstance;
+          import net.minecraft.world.entity.EquipmentSlot;
+          import net.minecraft.world.entity.LivingEntity;
+          import net.minecraft.world.item.ItemStack;
+          import org.lwjgl.glfw.GLFW;
+
+          public class BratVisualsClient implements ClientModInitializer {
+              public static boolean armorHud = true;
+              public static boolean potions = true;
+              public static boolean targetHud = true;
+              public static boolean cooldowns = true;
+              public static boolean hotkeys = true;
+              public static boolean fpsHud = true;
+              private boolean wasDown = false;
+
+              @Override
+              public void onInitializeClient() {
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      if (client.getWindow() == null) return;
+                      boolean down = GLFW.glfwGetKey(client.getWindow().getWindow(),
+                              GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+                      if (down && !wasDown && client.screen == null) {
+                          client.setScreen(new BratMenu());
+                      }
+                      wasDown = down;
+                  });
+                  HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT,
+                          Identifier.fromNamespaceAndPath("bratvisuals", "hud"),
+                          (graphics, delta) -> renderHud(graphics));
+              }
+
+              private static void panel(GuiGraphics g, int x, int y, int w, int h) {
+                  g.fill(x, y, x + w, y + h, 0xCC0B0B0D);
+                  g.fill(x, y, x + w, y + 2, 0xFFFF7A00);
+              }
+
+              private static void renderHud(GuiGraphics g) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player == null || mc.options.hideGui) return;
+                  int y = 8;
+                  if (fpsHud) {
+                      panel(g, 8, y, 150, 34);
+                      g.drawString(mc.font, "BratVisuals", 14, y + 6, 0xFFFF7A00);
+                      g.drawString(mc.font, "FPS: " + mc.getFps(), 14, y + 19, 0xFFFFFFFF);
+                      y += 40;
+                  }
+                  if (armorHud) {
+                      panel(g, 8, y, 150, 76);
+                      g.drawString(mc.font, "Armor HUD", 14, y + 6, 0xFFFF7A00);
+                      EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST,
+                              EquipmentSlot.LEGS, EquipmentSlot.FEET};
+                      int yy = y + 20;
+                      for (EquipmentSlot slot : slots) {
+                          ItemStack stack = mc.player.getItemBySlot(slot);
+                          if (!stack.isEmpty()) {
+                              g.renderItem(stack, 14, yy - 4);
+                              int left = stack.getMaxDamage() - stack.getDamageValue();
+                              String text = stack.getMaxDamage() > 0
+                                      ? left + "/" + stack.getMaxDamage()
+                                      : stack.getHoverName().getString();
+                              g.drawString(mc.font, text, 34, yy, 0xFFFFFFFF);
+                          } else {
+                              g.drawString(mc.font, "-", 14, yy, 0xFF888888);
+                          }
+                          yy += 14;
+                      }
+                      y += 82;
+                  }
+                  if (potions && !mc.player.getActiveEffects().isEmpty()) {
+                      int h = 20 + mc.player.getActiveEffects().size() * 13;
+                      panel(g, 8, y, 170, h);
+                      g.drawString(mc.font, "Potions", 14, y + 6, 0xFFFF7A00);
+                      int yy = y + 20;
+                      for (MobEffectInstance effect : mc.player.getActiveEffects()) {
+                          String name = effect.getEffect().value().getDisplayName().getString();
+                          g.drawString(mc.font, name + " " + (effect.getDuration() / 20) + "s",
+                                  14, yy, 0xFFFFFFFF);
+                          yy += 13;
+                      }
+                      y += h + 6;
+                  }
+                  if (cooldowns) {
+                      ItemStack hand = mc.player.getMainHandItem();
+                      if (!hand.isEmpty() && mc.player.getCooldowns().isOnCooldown(hand)) {
+                          panel(g, 8, y, 170, 34);
+                          g.drawString(mc.font, "Cooldowns", 14, y + 6, 0xFFFF7A00);
+                          g.renderItem(hand, 14, y + 16);
+                          g.drawString(mc.font, hand.getHoverName().getString(), 34, y + 20, 0xFFFFFFFF);
+                          y += 40;
+                      }
+                  }
+                  if (hotkeys) {
+                      panel(g, 8, y, 170, 48);
+                      g.drawString(mc.font, "Hotkeys", 14, y + 6, 0xFFFF7A00);
+                      g.drawString(mc.font, "Right Shift - Menu", 14, y + 20, 0xFFFFFFFF);
+                      g.drawString(mc.font, "BratVisuals ON", 14, y + 33, 0xFF7DFF7D);
+                  }
+                  if (targetHud && mc.crosshairPickEntity instanceof LivingEntity target) {
+                      int w = 190, h = 52;
+                      int x = g.guiWidth() / 2 + 24;
+                      int yy = g.guiHeight() / 2 - 10;
+                      panel(g, x, yy, w, h);
+                      g.drawString(mc.font, target.getDisplayName().getString(), x + 8, yy + 7, 0xFFFFFFFF);
+                      float hp = Math.max(0, target.getHealth());
+                      float max = Math.max(1, target.getMaxHealth());
+                      g.drawString(mc.font, "HP: " + (int) hp + "/" + (int) max, x + 8, yy + 21, 0xFFFF7A00);
+                      g.fill(x + 8, yy + 36, x + w - 8, yy + 44, 0xFF333333);
+                      g.fill(x + 8, yy + 36, x + 8 + (int) ((w - 16) * hp / max), yy + 44, 0xFFFF7A00);
+                  }
+              }
+
+              public static class BratMenu extends Screen {
+                  protected BratMenu() {
+                      super(Component.literal("BratVisuals"));
+                  }
+                  private Component label(String name, boolean on) {
+                      return Component.literal(name + "   " + (on ? "ON" : "OFF"));
+                  }
+                  @Override
+                  protected void init() {
+                      int w = 430, h = 300;
+                      int x = (this.width - w) / 2;
+                      int y = (this.height - h) / 2;
+                      int bx = x + 150;
+                      int by = y + 62;
+                      int bw = 250;
+                      addRenderableWidget(Button.builder(label("Armor HUD", armorHud), b -> {
+                          armorHud = !armorHud; b.setMessage(label("Armor HUD", armorHud));
+                      }).bounds(bx, by, bw, 24).build());
+                      addRenderableWidget(Button.builder(label("Potions", potions), b -> {
+                          potions = !potions; b.setMessage(label("Potions", potions));
+                      }).bounds(bx, by + 32, bw, 24).build());
+                      addRenderableWidget(Button.builder(label("Target HUD", targetHud), b -> {
+                          targetHud = !targetHud; b.setMessage(label("Target HUD", targetHud));
+                      }).bounds(bx, by + 64, bw, 24).build());
+                      addRenderableWidget(Button.builder(label("Cooldowns HUD", cooldowns), b -> {
+                          cooldowns = !cooldowns; b.setMessage(label("Cooldowns HUD", cooldowns));
+                      }).bounds(bx, by + 96, bw, 24).build());
+                      addRenderableWidget(Button.builder(label("Hotkeys", hotkeys), b -> {
+                          hotkeys = !hotkeys; b.setMessage(label("Hotkeys", hotkeys));
+                      }).bounds(bx, by + 128, bw, 24).build());
+                      addRenderableWidget(Button.builder(label("FPS HUD", fpsHud), b -> {
+                          fpsHud = !fpsHud; b.setMessage(label("FPS HUD", fpsHud));
+                      }).bounds(bx, by + 160, bw, 24).build());
+                      addRenderableWidget(Button.builder(Component.literal("Close"), b -> onClose())
+                              .bounds(bx, by + 200, bw, 24).build());
+                  }
+                  @Override
+                  public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+                      int w = 430, h = 300;
+                      int x = (this.width - w) / 2;
+                      int y = (this.height - h) / 2;
+                      g.fill(0, 0, this.width, this.height, 0x99000000);
+                      g.fill(x, y, x + w, y + h, 0xFF0B0B0D);
+                      g.fill(x, y, x + 132, y + h, 0xFF111114);
+                      g.fill(x, y, x + w, y + 3, 0xFFFF7A00);
+                      g.drawString(this.font, "BratVisuals", x + 18, y + 18, 0xFFFFFFFF);
+                      String[] tabs = {"Visuals", "HUD", "Utilities", "Markers", "Configs"};
+                      for (int i = 0; i < tabs.length; i++) {
+                          int ty = y + 58 + i * 34;
+                          if (i == 1) g.fill(x + 10, ty - 5, x + 122, ty + 17, 0xFFFF7A00);
+                          g.drawString(this.font, tabs[i], x + 20, ty,
+                                  i == 1 ? 0xFF000000 : 0xFFCCCCCC);
+                      }
+                      g.drawString(this.font, "HUD", x + 150, y + 22, 0xFFFFFFFF);
+                      g.drawString(this.font, "Right Shift - open menu", x + 150, y + 38, 0xFF888888);
+                      super.render(g, mouseX, mouseY, delta);
+                  }
+                  @Override
+                  public boolean isPauseScreen() {
+                      return false;
+                  }
+              }
+          }
+          '''
+          for path, content in files.items():
+              folder = os.path.dirname(path)
+              if folder:
+                  os.makedirs(folder, exist_ok=True)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(content.strip() + "\n")
+          print("Project generated")
+          PY
+      - name: Build mod
+        run: gradle build --no-daemon
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: brat-visuals-jar
+          path: build/libs/*.jar
