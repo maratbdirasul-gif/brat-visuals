@@ -105,7 +105,7 @@ jobs:
               public void onInitializeClient() {
                   ClientTickEvents.END_CLIENT_TICK.register(client -> {
                       if (client.getWindow() == null) return;
-                      boolean down = GLFW.glfwGetKey(client.getWindow().getWindow(),
+                      boolean down = GLFW.glfwGetKey(client.getWindow().handle(),
                               GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
                       if (down && !wasDown && client.screen == null) {
                           client.setScreen(new BratMenu());
