@@ -36,12 +36,10 @@ jobs:
           import net.fabricmc.api.ClientModInitializer;
           import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
           import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
-          import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
           import net.minecraft.client.MinecraftClient;
-          import net.minecraft.client.render.*;
           import net.minecraft.client.sound.PositionedSoundInstance;
           import net.minecraft.client.util.InputUtil;
-          import net.minecraft.client.util.math.MatrixStack;
+          import net.minecraft.particle.DustParticleEffect;
           import net.minecraft.sound.SoundEvents;
           import net.minecraft.util.hit.HitResult;
           import net.minecraft.util.math.Vec3d;
@@ -53,22 +51,25 @@ jobs:
               public static boolean trajectory = true;
               public static double brightness = 5.0;
               private boolean wasPressed = false;
+              private int tick = 0;
               public static void playClick(float pitch) {
                   MinecraftClient.getInstance().getSoundManager().play(
                       PositionedSoundInstance.ui(SoundEvents.UI_BUTTON_CLICK, pitch));
               }
               public void onInitializeClient() {
                   ClientTickEvents.END_CLIENT_TICK.register(c -> {
-                      if (c.player == null) return;
-                      boolean p = InputUtil.isKeyPressed(c.getWindow().getHandle(), GLFW.GLFW_KEY_R);
+                      if (c.player == null || c.world == null) return;
+                      boolean p = InputUtil.isKeyPressed(c.getWindow(), GLFW.GLFW_KEY_R);
                       if (p && !wasPressed && c.currentScreen == null) {
                           playClick(1.2F);
                           c.setScreen(new BratScreen());
                       }
                       wasPressed = p;
                       if (fullBright) c.options.getGamma().setValue(brightness);
+                      tick++;
+                      if (trajectory && tick % 3 == 0) drawTrajectory(c);
                   });
-                  HudRenderCallback.EVENT.register((ctx, tick) -> {
+                  HudRenderCallback.EVENT.register((ctx, t) -> {
                       MinecraftClient c = MinecraftClient.getInstance();
                       if (!hud || c.player == null || c.options.hudHidden) return;
                       ctx.fill(4, 4, 150, 42, 0xAA101018);
@@ -76,33 +77,21 @@ jobs:
                       ctx.drawTextWithShadow(c.textRenderer, "XYZ: " + (int)c.player.getX() + " " + (int)c.player.getY() + " " + (int)c.player.getZ(), 8, 20, 0xFFFFFF);
                       ctx.drawTextWithShadow(c.textRenderer, "FPS: " + c.getCurrentFps(), 8, 30, 0xAAAAAA);
                   });
-                  WorldRenderEvents.AFTER_ENTITIES.register(context -> {
-                      MinecraftClient c = MinecraftClient.getInstance();
-                      if (!trajectory || c.player == null || c.world == null) return;
-                      Vec3d pos = c.player.getEyePos();
-                      Vec3d vel = c.player.getRotationVec(1.0F).multiply(1.5);
-                      Vec3d cam = context.camera().getPos();
-                      MatrixStack m = context.matrixStack();
-                      VertexConsumer vc = context.consumers().getBuffer(RenderLayer.getLines());
-                      Vec3d prev = pos;
-                      for (int i = 0; i < 80; i++) {
-                          vel = vel.multiply(0.99).add(0, -0.05, 0);
-                          Vec3d next = pos.add(vel);
-                          HitResult hit = c.world.raycast(new RaycastContext(pos, next,
-                              RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, c.player));
-                          if (hit.getType() != HitResult.Type.MISS) next = hit.getPos();
-                          line(vc, m, prev, next, cam);
-                          prev = next;
-                          pos = next;
-                          if (hit.getType() != HitResult.Type.MISS) break;
-                      }
-                  });
               }
-              private void line(VertexConsumer vc, MatrixStack m, Vec3d a, Vec3d b, Vec3d cam) {
-                  vc.vertex(m.peek().getPositionMatrix(), (float)(a.x-cam.x), (float)(a.y-cam.y), (float)(a.z-cam.z))
-                    .color(255, 60, 60, 255).normal(m.peek(), 0, 1, 0);
-                  vc.vertex(m.peek().getPositionMatrix(), (float)(b.x-cam.x), (float)(b.y-cam.y), (float)(b.z-cam.z))
-                    .color(255, 60, 60, 255).normal(m.peek(), 0, 1, 0);
+              private void drawTrajectory(MinecraftClient c) {
+                  Vec3d pos = c.player.getEyePos();
+                  Vec3d vel = c.player.getRotationVec(1.0F).multiply(1.5);
+                  DustParticleEffect red = new DustParticleEffect(0xFF2222, 1.0F);
+                  for (int i = 0; i < 80; i++) {
+                      vel = vel.multiply(0.99).add(0, -0.05, 0);
+                      Vec3d next = pos.add(vel);
+                      HitResult hit = c.world.raycast(new RaycastContext(pos, next,
+                          RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, c.player));
+                      if (hit.getType() != HitResult.Type.MISS) next = hit.getPos();
+                      if (i % 2 == 0) c.world.addParticleClient(red, next.x, next.y, next.z, 0, 0, 0);
+                      pos = next;
+                      if (hit.getType() != HitResult.Type.MISS) break;
+                  }
               }
           }
           ''')
