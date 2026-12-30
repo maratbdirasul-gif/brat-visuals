@@ -16,195 +16,234 @@ jobs:
         run: |
           python3 << 'PY'
           import os
-          os.makedirs('src/main/java/com/brat', exist_ok=True)
+          os.makedirs('src/main/java/com/bratvisuals', exist_ok=True)
           os.makedirs('src/main/resources', exist_ok=True)
-          open('settings.gradle','w').write("pluginManagement{repositories{maven{url 'https://maven.fabricmc.net/'};gradlePluginPortal()}}\n")
+          open('settings.gradle','w').write("pluginManagement{repositories{maven{url 'https://maven.fabricmc.net/'}gradlePluginPortal()}}\n")
           open('build.gradle','w').write(r'''
-          plugins { id 'fabric-loom' version '1.14.10' }
-          version = '2.0.0'
-          group = 'com.brat'
+          plugins { id 'fabric-loom' version '1.10-SNAPSHOT' }
+          version = '3.0.0'
+          group = 'com.bratvisuals'
           repositories { maven { url 'https://maven.fabricmc.net/' } }
           dependencies {
-              minecraft 'com.mojang:minecraft:1.21.11'
+              minecraft 'com.mojang:minecraft:1.21.4'
               mappings loom.officialMojangMappings()
-              modImplementation 'net.fabricmc:fabric-loader:0.18.4'
-              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.3+1.21.11'
+              modImplementation 'net.fabricmc:fabric-loader:0.16.14'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.119.3+1.21.4'
           }
           java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
           ''')
           open('src/main/resources/fabric.mod.json','w').write(r'''
-          {"schemaVersion":1,"id":"bratvisuals","version":"2.0.0","name":"Brat Visuals","environment":"client","entrypoints":{"client":["com.brat.BratVisualsClient"]},"depends":{"fabricloader":">=0.18.0","minecraft":"~1.21.11","java":">=21","fabric-api":"*"}}
+          {
+            "schemaVersion": 1,
+            "id": "bratvisuals",
+            "version": "3.0.0",
+            "name": "Brat Visuals",
+            "environment": "client",
+            "entrypoints": { "client": ["com.bratvisuals.BratVisualsClient"] },
+            "depends": { "fabricloader": ">=0.16.0", "minecraft": ">=1.21.4", "java": ">=21", "fabric-api": "*" }
+          }
           ''')
-          open('src/main/java/com/brat/BratVisualsClient.java','w').write(r'''
-          package com.brat;
+          open('src/main/java/com/bratvisuals/BratVisualsClient.java','w').write(r'''
+          package com.bratvisuals;
+          import com.mojang.blaze3d.platform.InputConstants;
           import net.fabricmc.api.ClientModInitializer;
           import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-          import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
-          import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
-          import net.fabricmc.loader.api.FabricLoader;
-          import net.minecraft.client.CloudStatus;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.minecraft.client.KeyMapping;
           import net.minecraft.client.Minecraft;
-          import net.minecraft.client.gui.GuiGraphics;
-          import net.minecraft.client.gui.screens.Screen;
-          import net.minecraft.client.input.MouseButtonEvent;
+          import net.minecraft.core.BlockPos;
           import net.minecraft.core.particles.ParticleTypes;
-          import net.minecraft.network.chat.Component;
-          import net.minecraft.server.level.ParticleStatus;
-          import net.minecraft.world.InteractionResult;
-          import net.minecraft.world.effect.MobEffectInstance;
-          import net.minecraft.world.entity.EquipmentSlot;
-          import net.minecraft.world.entity.LivingEntity;
-          import net.minecraft.world.entity.item.ItemEntity;
-          import net.minecraft.world.entity.player.Player;
-          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.*;
           import net.minecraft.world.phys.Vec3;
           import org.lwjgl.glfw.GLFW;
-          import java.io.*;
-          import java.nio.file.*;
-          import java.util.*;
           public class BratVisualsClient implements ClientModInitializer {
-              enum Cat { HUD, VISUALS, UTILITIES }
-              enum F {
-                  FPS(Cat.HUD,"FPS",true), CPS(Cat.HUD,"CPS",true), COORDS(Cat.HUD,"Coordinates",true),
-                  PING(Cat.HUD,"Ping",true), SPEED(Cat.HUD,"Speed",true), ARMOR(Cat.HUD,"Armor HUD",true),
-                  POTIONS(Cat.HUD,"Potions HUD",true), TARGET(Cat.HUD,"Target HUD",true),
-                  ITEM(Cat.HUD,"Item HUD",true), COOLDOWNS(Cat.HUD,"Cooldowns HUD",true),
-                  KEYS(Cat.HUD,"Keystrokes",true),
-                  FULLBRIGHT(Cat.VISUALS,"Fullbright",false), NOFOG(Cat.VISUALS,"No Fog",false),
-                  NOWEATHER(Cat.VISUALS,"No Weather",false), NOHURT(Cat.VISUALS,"No Hurt Camera",false),
-                  NOFIRE(Cat.VISUALS,"No Fire",true), TRAIL(Cat.VISUALS,"Trail",true),
-                  CROSSHAIR(Cat.VISUALS,"Custom Crosshair",true), HITMARKER(Cat.VISUALS,"Hit Marker",true),
-                  HITPARTICLES(Cat.VISUALS,"Hit Particles",true), CUSTOMTIME(Cat.VISUALS,"Custom Time",false),
-                  MARKERS(Cat.UTILITIES,"Markers",false), DEATHMARKER(Cat.UTILITIES,"Death Marker",true),
-                  ITEMPHYSICS(Cat.UTILITIES,"Item Physics",false), CONFIGS(Cat.UTILITIES,"Configs",true),
-                  OPTIMIZATION(Cat.UTILITIES,"Optimization",true);
-                  final Cat cat; final String name; boolean on;
-                  F(Cat c,String n,boolean o){cat=c;name=n;on=o;}
-              }
-              static boolean wasShift, wasLeft, wasRight, wasAlive=true;
-              static long hitAt;
-              static Vec3 deathPos;
-              static final List<Long> leftClicks=new ArrayList<>(), rightClicks=new ArrayList<>();
-              static Path cfg(){return FabricLoader.getInstance().getConfigDir().resolve("bratvisuals.properties");}
-              static void save(){ if(!F.CONFIGS.on) return; try{Properties p=new Properties(); for(F f:F.values()) p.setProperty(f.name(),""+f.on); try(OutputStream o=Files.newOutputStream(cfg())){p.store(o,"Brat Visuals");}}catch(Exception ignored){} }
-              static void load(){ try{Properties p=new Properties(); try(InputStream i=Files.newInputStream(cfg())){p.load(i);} for(F f:F.values()) if(p.containsKey(f.name())) f.on=Boolean.parseBoolean(p.getProperty(f.name()));}catch(Exception ignored){} }
-              public void onInitializeClient(){
-                  load();
-                  AttackEntityCallback.EVENT.register((player,level,hand,entity,hit)->{
-                      hitAt=System.currentTimeMillis();
-                      if(F.HITPARTICLES.on && level.isClientSide()) for(int i=0;i<12;i++)
-                          level.addParticle(ParticleTypes.END_ROD,entity.getX(),entity.getY()+1,entity.getZ(),(Math.random()-.5)*.3,Math.random()*.3,(Math.random()-.5)*.3);
-                      return InteractionResult.PASS;
+              private int tick = 0;
+              public void onInitializeClient() {
+                  KeyMapping key = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                      "key.bratvisuals.open", InputConstants.Type.KEYSYM,
+                      GLFW.GLFW_KEY_RIGHT_SHIFT, "category.bratvisuals"));
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      while (key.consumeClick()) client.setScreen(new BratScreen());
+                      if (client.player == null || client.level == null) return;
+                      tick++;
+                      if (BratScreen.ON.contains("FullBright")) client.options.gamma().set(10.0);
+                      if (BratScreen.ON.contains("Custom Time")) client.level.getLevelData().setDayTime(6000);
+                      if (BratScreen.ON.contains("Fireflies") && tick % 10 == 0) {
+                          Vec3 p = client.player.position();
+                          client.level.addParticle(ParticleTypes.END_ROD,
+                              p.x + (Math.random() - .5) * 10, p.y + Math.random() * 3,
+                              p.z + (Math.random() - .5) * 10, 0, 0.01, 0);
+                      }
+                      trajectory(client);
                   });
-                  ClientTickEvents.END_CLIENT_TICK.register(client->{
-                      if(client.getWindow()==null) return;
-                      long win=client.getWindow().handle();
-                      boolean shift=GLFW.glfwGetKey(win,GLFW.GLFW_KEY_RIGHT_SHIFT)==GLFW.GLFW_PRESS;
-                      if(shift&&!wasShift){ if(client.screen instanceof BratScreen) client.setScreen(null); else if(client.screen==null) client.setScreen(new BratScreen()); }
-                      wasShift=shift;
-                      boolean left=GLFW.glfwGetMouseButton(win,GLFW.GLFW_MOUSE_BUTTON_LEFT)==GLFW.GLFW_PRESS;
-                      boolean right=GLFW.glfwGetMouseButton(win,GLFW.GLFW_MOUSE_BUTTON_RIGHT)==GLFW.GLFW_PRESS;
-                      long now=System.currentTimeMillis();
-                      if(left&&!wasLeft&&client.screen==null) leftClicks.add(now);
-                      if(right&&!wasRight&&client.screen==null) rightClicks.add(now);
-                      wasLeft=left; wasRight=right;
-                      leftClicks.removeIf(t->now-t>1000); rightClicks.removeIf(t->now-t>1000);
-                      if(client.player==null||client.level==null) return;
-                      Player p=client.player;
-                      if(F.NOFIRE.on) p.setRemainingFireTicks(0);
-                      if(F.NOHURT.on) p.hurtTime=0;
-                      if(F.NOWEATHER.on){client.level.setRainLevel(0);client.level.setThunderLevel(0);}
-                      if(F.CUSTOMTIME.on) client.level.getLevelData().setDayTime(6000);
-                      client.options.gamma().set(F.FULLBRIGHT.on?10.0:1.0);
-                      if(F.OPTIMIZATION.on){
-                          client.options.particles().set(ParticleStatus.MINIMAL);
-                          client.options.cloudStatus().set(CloudStatus.OFF);
-                          client.options.renderDistance().set(6);
-                          client.options.renderDistance().set(6);
-                          client.options.framerateLimit().set(120);
-                          client.options.enableVsync().set(false);
-                      }
-                      if(F.TRAIL.on && p.getDeltaMovement().horizontalDistanceSqr()>0.001)
-                          client.level.addParticle(ParticleTypes.HAPPY_VILLAGER,p.getX(),p.getY()+0.2,p.getZ(),0,0.02,0);
-                      if(wasAlive&&!p.isAlive()) deathPos=p.position();
-                      wasAlive=p.isAlive();
-                      if(F.ITEMPHYSICS.on) for(ItemEntity e:client.level.getEntitiesOfClass(ItemEntity.class,p.getBoundingBox().inflate(32),e->true)){
-                          e.setYRot(e.getYRot()+8); e.setDeltaMovement(e.getDeltaMovement().x,Math.min(e.getDeltaMovement().y,0),e.getDeltaMovement().z);
-                      }
-                  });
-                  HudRenderCallback.EVENT.register((g,t)->renderHud(g));
               }
-              static void text(GuiGraphics g,String s,int x,int y){g.drawString(Minecraft.getInstance().font,s,x,y,0xFF7CFC00);}
-              static void renderHud(GuiGraphics g){
-                  Minecraft c=Minecraft.getInstance(); if(c.player==null||c.level==null) return;
-                  Player p=c.player; int y=6;
-                  g.fill(4,4,150,4+12*8,0x66000000);
-                  text(g,"BRAT VISUALS",8,y); y+=12;
-                  if(F.FPS.on){text(g,"FPS: "+c.getFps(),8,y);y+=11;}
-                  if(F.CPS.on){text(g,"CPS: "+leftClicks.size()+" | "+rightClicks.size(),8,y);y+=11;}
-                  if(F.COORDS.on){text(g,String.format("XYZ: %.0f %.0f %.0f",p.getX(),p.getY(),p.getZ()),8,y);y+=11;}
-                  if(F.PING.on){int ping=0; try{ping=c.getConnection().getPlayerInfo(p.getUUID()).getLatency();}catch(Exception ignored){} text(g,"Ping: "+ping+"ms",8,y);y+=11;}
-                  if(F.SPEED.on){text(g,String.format("Speed: %.1f b/s",p.getDeltaMovement().horizontalDistance()*20),8,y);y+=11;}
-                  if(F.ITEM.on&&!p.getMainHandItem().isEmpty()){text(g,p.getMainHandItem().getHoverName().getString()+" x"+p.getMainHandItem().getCount(),8,y);y+=11;}
-                  if(F.ARMOR.on){int x=8; for(EquipmentSlot s:new EquipmentSlot[]{EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET}){ItemStack st=p.getItemBySlot(s); if(!st.isEmpty()){g.renderItem(st,x,y);g.renderItemDecorations(c.font,st,x,y);} x+=20;} y+=22;}
-                  if(F.POTIONS.on) for(MobEffectInstance e:p.getActiveEffects()){text(g,e.getEffect().value().getDisplayName().getString()+" "+(e.getDuration()/20)+"s",8,y);y+=11;}
-                  if(F.COOLDOWNS.on) for(int i=0;i<p.getInventory().getContainerSize();i++){ItemStack st=p.getInventory().getItem(i); if(!st.isEmpty()&&p.getCooldowns().isOnCooldown(st)){text(g,"CD: "+st.getHoverName().getString(),8,y);y+=11;}}
-                  if(F.TARGET.on&&c.crosshairPickEntity instanceof LivingEntity t){
-                      int x=g.guiWidth()/2+14, ty=g.guiHeight()/2-10;
-                      g.fill(x-4,ty-4,x+120,ty+28,0xAA000000);
-                      text(g,t.getName().getString(),x,ty);
-                      text(g,String.format("HP: %.0f/%.0f",t.getHealth(),t.getMaxHealth()),x,ty+12);
+              private void trajectory(Minecraft client) {
+                  ItemStack held = client.player.getMainHandItem();
+                  boolean bow = held.getItem() instanceof BowItem && BratScreen.ON.contains("Bow Optimizer");
+                  boolean pearl = held.getItem() instanceof EnderpearlItem && BratScreen.ON.contains("Pearl Trajectory");
+                  boolean snow = held.getItem() instanceof SnowballItem && BratScreen.ON.contains("Snowball Trajectory");
+                  if (!bow && !pearl && !snow) return;
+                  double power = 1.5;
+                  if (bow) {
+                      int use = client.player.getTicksUsingItem();
+                      if (use == 0) return;
+                      power = Math.min(1.0, use / 20.0) * 3.0;
                   }
-                  if(F.KEYS.on){
-                      int x=8, ky=g.guiHeight()-52;
-                      key(g,"W",x+22,ky,c.options.keyUp.isDown()); key(g,"A",x,ky+22,c.options.keyLeft.isDown());
-                      key(g,"S",x+22,ky+22,c.options.keyDown.isDown()); key(g,"D",x+44,ky+22,c.options.keyRight.isDown());
-                  }
-                  if(F.CROSSHAIR.on){int cx=g.guiWidth()/2,cy=g.guiHeight()/2;g.fill(cx-7,cy,cx-2,cy+1,0xFF7CFC00);g.fill(cx+3,cy,cx+8,cy+1,0xFF7CFC00);g.fill(cx,cy-7,cx+1,cy-2,0xFF7CFC00);g.fill(cx,cy+3,cx+1,cy+8,0xFF7CFC00);}
-                  if(F.HITMARKER.on&&System.currentTimeMillis()-hitAt<250){int cx=g.guiWidth()/2,cy=g.guiHeight()/2;text(g,"X",cx+8,cy-12);}
-                  int my=6;
-                  if(F.DEATHMARKER.on&&deathPos!=null){text(g,"Death: "+(int)p.position().distanceTo(deathPos)+"m",g.guiWidth()-110,my);my+=11;}
-                  if(F.MARKERS.on) for(Player o:c.level.players()) if(o!=p){text(g,o.getName().getString()+" "+(int)p.distanceTo(o)+"m",g.guiWidth()-110,my);my+=11;}
-              }
-              static void key(GuiGraphics g,String s,int x,int y,boolean down){g.fill(x,y,x+20,y+20,down?0xFF2E7D32:0x66000000);text(g,s,x+7,y+6);}
-              static class BratScreen extends Screen{
-                  Cat cat=Cat.HUD; int scroll;
-                  BratScreen(){super(Component.literal("Brat Visuals"));}
-                  public boolean isPauseScreen(){return false;}
-                  List<F> list(){List<F> l=new ArrayList<>();for(F f:F.values())if(f.cat==cat)l.add(f);return l;}
-                  public void render(GuiGraphics g,int mx,int my,float d){
-                      int w=300,h=230,x=(width-w)/2,y=(height-h)/2;
-                      g.fill(x,y,x+w,y+h,0xE6050D05); g.fill(x,y,x+w,y+28,0xFF123D12);
-                      g.drawString(font,"BRAT VISUALS 2.0",x+10,y+10,0xFF7CFC00);
-                      Cat[] cats=Cat.values();
-                      for(int i=0;i<cats.length;i++){int tx=x+10+i*95;g.fill(tx,y+36,tx+88,y+54,cats[i]==cat?0xFF2E7D32:0xFF1A1A1A);g.drawString(font,cats[i].name(),tx+8,y+41,0xFFFFFFFF);}
-                      List<F> l=list();
-                      for(int i=0;i<Math.min(8,l.size()-scroll);i++){F f=l.get(i+scroll);int ry=y+62+i*20;
-                          g.fill(x+10,ry,x+w-10,ry+17,0xFF101810);
-                          g.drawString(font,f.name,x+16,ry+5,0xFFFFFFFF);
-                          g.fill(x+w-52,ry+3,x+w-16,ry+14,f.on?0xFF39FF14:0xFF444444);
-                          g.drawString(font,f.on?"ON":"OFF",x+w-46,ry+5,0xFF000000);
+                  Vec3 pos = client.player.getEyePosition();
+                  Vec3 vel = client.player.getLookAngle().scale(power);
+                  for (int i = 0; i < 120; i++) {
+                      pos = pos.add(vel);
+                      vel = vel.scale(0.99).add(0, bow ? -0.05 : -0.03, 0);
+                      if (!client.level.getBlockState(BlockPos.containing(pos)).isAir()) {
+                          client.level.addParticle(ParticleTypes.FLAME, pos.x, pos.y, pos.z, 0, 0, 0);
+                          break;
                       }
-                      super.render(g,mx,my,d);
-                  }
-                  public boolean mouseClicked(MouseButtonEvent e,boolean unused){
-                      int w=300,h=230,x=(width-w)/2,y=(height-h)/2; double mx=e.x(),my=e.y();
-                      Cat[] cats=Cat.values();
-                      for(int i=0;i<cats.length;i++){int tx=x+10+i*95;if(mx>=tx&&mx<tx+88&&my>=y+36&&my<y+54){cat=cats[i];scroll=0;return true;}}
-                      List<F> l=list();
-                      for(int i=0;i<Math.min(8,l.size()-scroll);i++){int ry=y+62+i*20;if(mx>=x+10&&mx<x+w-10&&my>=ry&&my<ry+17){F f=l.get(i+scroll);f.on=!f.on;save();return true;}}
-                      return super.mouseClicked(e,unused);
-                  }
-                  public boolean mouseScrolled(double mx,double my,double sx,double sy){
-                      scroll=Math.max(0,Math.min(Math.max(0,list().size()-8),scroll+(sy<0?1:-1))); return true;
+                      if (i % 2 == 0) client.level.addParticle(ParticleTypes.END_ROD, pos.x, pos.y, pos.z, 0, 0, 0);
                   }
               }
           }
           ''')
+          open('src/main/java/com/bratvisuals/BratScreen.java','w').write(r'''
+          package com.bratvisuals;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.EditBox;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.sounds.SoundEvents;
+          import java.util.*;
+          public class BratScreen extends Screen {
+              public static final Set<String> ON = new HashSet<>();
+              private static final Map<String, String[]> TABS = new LinkedHashMap<>();
+              static {
+                  TABS.put("Visuals", new String[]{"FullBright","Hit Color","Particles","Zoom","No Fog","Saturation","Beautiful Sky","Crosshair","Armor HUD","Potion HUD","Keystrokes","FPS Boost"});
+                  TABS.put("Utilities", new String[]{"Bow Optimizer","Pearl Trajectory","Snowball Trajectory","Hitboxes","Combo Counter","Damage Indicator","Totem Counter","Pearl Cooldown","Reach Display","Auto GG","Shulker Preview"});
+                  TABS.put("World", new String[]{"Custom Time","Custom Weather","Rainbow Fog","Better Leaves","Water Color","Cloud Height","Aurora","Falling Leaves","Fireflies"});
+                  TABS.put("Search", new String[]{});
+              }
+              private String tab = "Visuals";
+              private EditBox search;
+              private double scroll = 0;
+              private boolean draggingBar = false;
+              private long openedAt;
+              public BratScreen() { super(Component.literal("Brat Visuals 3.0")); }
+              protected void init() {
+                  openedAt = System.currentTimeMillis();
+                  search = new EditBox(font, width / 2 - 176, 114, 352, 20, Component.literal("Search"));
+                  search.setHint(Component.literal("Search mods..."));
+                  addRenderableWidget(search);
+              }
+              private List<String> features() {
+                  List<String> list = new ArrayList<>();
+                  String q = search == null ? "" : search.getValue().toLowerCase();
+                  if (!q.isEmpty() || tab.equals("Search")) {
+                      for (String[] arr : TABS.values())
+                          for (String f : arr) if (f.toLowerCase().contains(q)) list.add(f);
+                  } else list.addAll(Arrays.asList(TABS.get(tab)));
+                  return list;
+              }
+              private void sound(boolean on) {
+                  Minecraft.getInstance().getSoundManager().play(
+                      SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, on ? 1.2f : 0.8f));
+              }
+              private void toggle(String f) {
+                  if (ON.contains(f)) ON.remove(f); else ON.add(f);
+                  sound(ON.contains(f));
+                  if (f.equals("FullBright"))
+                      Minecraft.getInstance().options.gamma().set(ON.contains(f) ? 10.0 : 1.0);
+              }
+              private void round(GuiGraphics g, int x, int y, int w, int h, int r, int c) {
+                  g.fill(x + r, y, x + w - r, y + h, c);
+                  g.fill(x, y + r, x + w, y + h - r, c);
+                  g.fill(x + r / 2, y + r / 2, x + w - r / 2, y + h - r / 2, c);
+              }
+              public void render(GuiGraphics g, int mx, int my, float delta) {
+                  float anim = Math.min(1f, (System.currentTimeMillis() - openedAt) / 220f);
+                  int x = width / 2 - 190, y = 42 + (int) ((1f - anim) * 24), w = 380, h = 300;
+                  g.fill(0, 0, width, height, 0x88000000);
+                  round(g, x, y, w, h, 14, 0xF0141418);
+                  round(g, x, y, w, 34, 14, 0xFFFF7A00);
+                  g.drawString(font, "BRAT VISUALS 3.0", x + 16, y + 13, 0xFFFFFFFF, false);
+                  int tx = x + 14;
+                  for (String t : TABS.keySet()) {
+                      int tw = font.width(t) + 18;
+                      round(g, tx, y + 42, tw, 22, 8, t.equals(tab) ? 0xFFFF7A00 : 0xFF26262C);
+                      g.drawString(font, t, tx + 9, y + 49, 0xFFFFFFFF, false);
+                      tx += tw + 8;
+                  }
+                  search.setX(x + 14); search.setY(y + 72); search.setWidth(w - 28);
+                  List<String> list = features();
+                  int listY = y + 102, listH = h - 116;
+                  int maxScroll = Math.max(0, list.size() * 30 - listH);
+                  scroll = Math.max(0, Math.min(scroll, maxScroll));
+                  g.enableScissor(x + 10, listY, x + w - 18, listY + listH);
+                  for (int i = 0; i < list.size(); i++) {
+                      String f = list.get(i);
+                      int ry = listY + i * 30 - (int) scroll;
+                      if (ry + 30 < listY || ry > listY + listH) continue;
+                      boolean on = ON.contains(f);
+                      boolean hover = mx >= x + 14 && mx <= x + w - 26 && my >= ry && my <= ry + 24;
+                      round(g, x + 14, ry, w - 40, 24, 8, hover ? 0xFF2E2E36 : 0xFF202027);
+                      g.drawString(font, f, x + 24, ry + 8, 0xFFFFFFFF, false);
+                      round(g, x + w - 76, ry + 5, 36, 14, 7, on ? 0xFFFF7A00 : 0xFF3A3A42);
+                      round(g, on ? x + w - 54 : x + w - 73, ry + 7, 10, 10, 5, 0xFFFFFFFF);
+                  }
+                  g.disableScissor();
+                  int barX = x + w - 16;
+                  round(g, barX, listY, 6, listH, 3, 0xFF2A2A32);
+                  int thumbH = maxScroll == 0 ? listH : Math.max(28, listH * listH / (list.size() * 30));
+                  int thumbY = listY + (maxScroll == 0 ? 0 : (int) ((listH - thumbH) * scroll / maxScroll));
+                  round(g, barX, thumbY, 6, thumbH, 3, 0xFFFF7A00);
+                  super.render(g, mx, my, delta);
+              }
+              public boolean mouseClicked(double mx, double my, int button) {
+                  int x = width / 2 - 190, y = 42, w = 380, tx = x + 14;
+                  for (String t : TABS.keySet()) {
+                      int tw = font.width(t) + 18;
+                      if (mx >= tx && mx <= tx + tw && my >= y + 42 && my <= y + 64) {
+                          tab = t; scroll = 0; sound(true); return true;
+                      }
+                      tx += tw + 8;
+                  }
+                  int listY = y + 102, listH = 184;
+                  if (mx >= x + w - 20 && mx <= x + w - 6 && my >= listY && my <= listY + listH) {
+                      draggingBar = true; dragBar(my); return true;
+                  }
+                  List<String> list = features();
+                  for (int i = 0; i < list.size(); i++) {
+                      int ry = listY + i * 30 - (int) scroll;
+                      if (mx >= x + 14 && mx <= x + w - 26 && my >= ry && my <= ry + 24 && ry >= listY && ry <= listY + listH) {
+                          toggle(list.get(i)); return true;
+                      }
+                  }
+                  return super.mouseClicked(mx, my, button);
+              }
+              private void dragBar(double my) {
+                  int maxScroll = Math.max(0, features().size() * 30 - 184);
+                  double p = Math.max(0, Math.min(1, (my - 144) / 184));
+                  scroll = p * maxScroll;
+              }
+              public boolean mouseDragged(double mx, double my, int b, double dx, double dy) {
+                  if (draggingBar) { dragBar(my); return true; }
+                  return super.mouseDragged(mx, my, b, dx, dy);
+              }
+              public boolean mouseReleased(double mx, double my, int b) {
+                  draggingBar = false; return super.mouseReleased(mx, my, b);
+              }
+              public boolean mouseScrolled(double mx, double my, double sx, double sy) {
+                  scroll -= sy * 24; return true;
+              }
+              public boolean isPauseScreen() { return false; }
+          }
+          ''')
+          print('Files created')
           PY
-      - name: Build mod
-        run: gradle build --no-daemon
+      - name: Build
+        run: gradle build
       - uses: actions/upload-artifact@v4
         with:
           name: brat-visuals-jar
-          path: build/libs/*.jar
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar
